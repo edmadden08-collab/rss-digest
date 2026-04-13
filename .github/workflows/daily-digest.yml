@@ -1,0 +1,27 @@
+name: Daily BD Digest
+
+on:
+  schedule:
+    # 06:30 UK time. UK is UTC+1 (BST) from late March to late October.
+    # 05:30 UTC = 06:30 BST. Adjust to 06:30 UTC in late October for GMT.
+    - cron: '30 5 * * *'
+  workflow_dispatch: # Allow manual trigger from GitHub UI
+
+jobs:
+  digest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run digest
+        env:
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+        run: python digest.py run

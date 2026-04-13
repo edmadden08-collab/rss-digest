@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BD Signal Digest: {{ date }}</title>
+</head>
+<body style="margin:0; padding:0; background-color:#f4f4f4; font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, Helvetica, sans-serif; color:#1B2A4A; -webkit-text-size-adjust:100%;">
+
+<div style="max-width:640px; margin:0 auto; padding:16px;">
+<div style="background:#ffffff; border-radius:8px; overflow:hidden;">
+
+  <!-- Header -->
+  <div style="background:#1B2A4A; padding:24px 28px;">
+    <h1 style="margin:0; font-size:22px; font-weight:700; color:#ffffff; letter-spacing:0.3px;">BD Signal Digest</h1>
+    <p style="margin:8px 0 0; font-size:14px; color:#8fa3c4;">{{ date }}</p>
+  </div>
+
+  <div style="padding:24px 28px;">
+
+    <!-- Summary -->
+    <p style="margin:0 0 20px; font-size:14px; color:#555;">
+      {{ total_articles }} new article{{ 's' if total_articles != 1 else '' }} scanned | <strong style="color:#00C4CC;">{{ trigger_count }} trigger{{ 's' if trigger_count != 1 else '' }} flagged</strong>
+    </p>
+
+    <!-- Section 1: Triggers -->
+    {% if triggers %}
+    <h2 style="margin:0 0 16px; font-size:16px; font-weight:700; color:#00C4CC; text-transform:uppercase; letter-spacing:0.5px; border-bottom:2px solid #00C4CC; padding-bottom:8px;">Triggers</h2>
+
+    {% for a in triggers %}
+    <div style="margin-bottom:16px; padding-bottom:16px;{% if not loop.last %} border-bottom:1px solid #eee;{% endif %}">
+      <a href="{{ a.link }}" style="font-size:15px; font-weight:600; color:#00C4CC; text-decoration:none; line-height:1.4;">{{ a.title }}</a>
+      <div style="margin-top:4px; font-size:12px; color:#888;">{{ a.source }} | {{ a.published_short }}</div>
+      <div style="margin-top:6px;">
+        {% for tag in a.signal_types %}<span style="display:inline-block; background:#EEF9FA; color:#00838A; font-family:'Courier New', monospace; font-size:11px; padding:2px 6px; border-radius:3px; margin-right:4px; margin-bottom:2px;">{{ tag | replace("_", " ") | title }}</span>{% endfor %}
+      </div>
+      {% if a.summary %}<p style="margin:6px 0 0; font-size:13px; color:#444; line-height:1.5;">{{ a.summary_short }}</p>{% endif %}
+    </div>
+    {% endfor %}
+
+    {% elif no_articles %}
+    {% else %}
+    <h2 style="margin:0 0 16px; font-size:16px; font-weight:700; color:#00C4CC; text-transform:uppercase; letter-spacing:0.5px; border-bottom:2px solid #00C4CC; padding-bottom:8px;">Triggers</h2>
+    <p style="margin:0 0 20px; font-size:14px; color:#888;">No high-priority triggers today.</p>
+    {% endif %}
+
+    <!-- Section 2: PE & Deals -->
+    {% if pe_articles %}
+    <h2 style="margin:24px 0 12px; font-size:14px; font-weight:700; color:#1B2A4A; text-transform:uppercase; letter-spacing:0.5px; border-bottom:1px solid #ddd; padding-bottom:6px;">PE &amp; Deals</h2>
+
+    {% for a in pe_articles %}
+    <div style="margin-bottom:12px;">
+      <a href="{{ a.link }}" style="font-size:14px; font-weight:600; color:#1B2A4A; text-decoration:none;">{{ a.title }}</a>
+      <div style="font-size:12px; color:#888; margin-top:2px;">{{ a.source }} | {{ a.published_short }}</div>
+      {% if a.summary_short %}<p style="margin:3px 0 0; font-size:12px; color:#666; line-height:1.4;">{{ a.summary_short }}</p>{% endif %}
+    </div>
+    {% endfor %}
+    {% endif %}
+
+    <!-- Section 3: Marketing & Leadership -->
+    {% if marketing_articles %}
+    <h2 style="margin:24px 0 12px; font-size:14px; font-weight:700; color:#1B2A4A; text-transform:uppercase; letter-spacing:0.5px; border-bottom:1px solid #ddd; padding-bottom:6px;">Marketing &amp; Leadership</h2>
+
+    {% for a in marketing_articles %}
+    <div style="margin-bottom:12px;">
+      <a href="{{ a.link }}" style="font-size:14px; font-weight:600; color:#1B2A4A; text-decoration:none;">{{ a.title }}</a>
+      <div style="font-size:12px; color:#888; margin-top:2px;">{{ a.source }} | {{ a.published_short }}</div>
+      {% if a.summary_short %}<p style="margin:3px 0 0; font-size:12px; color:#666; line-height:1.4;">{{ a.summary_short }}</p>{% endif %}
+    </div>
+    {% endfor %}
+    {% endif %}
+
+    {% if no_articles %}
+    <p style="margin:20px 0; font-size:14px; color:#888; text-align:center;">No articles found in the last 48 hours. Feed URLs may need checking.</p>
+    {% endif %}
+
+  </div>
+
+  <!-- Footer -->
+  <div style="padding:16px 28px; border-top:1px solid #eee;">
+    <p style="margin:0; font-size:11px; color:#aaa; text-align:center;">Generated at {{ generated_at }} | RSS Digest v1.0</p>
+  </div>
+
+</div>
+</div>
+
+</body>
+</html>
