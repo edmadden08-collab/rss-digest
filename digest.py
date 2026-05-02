@@ -304,15 +304,233 @@ def build_subject(cfg: dict[str, Any], trigger_count: int) -> str:
     date_str = datetime.now(timezone.utc).strftime("%d %b %Y")
     trigger_label = "No triggers" if trigger_count == 0 else f"{trigger_count} trigger{'s' if trigger_count != 1 else ''}"
     return f"{prefix} | {date_str} | {trigger_label} found"
+# ---------------------------------------------------------------------------
+# Notion delivery
+# ---------------------------------------------------------------------------
 
+
+def get_notion_credentials() -> tuple[str | None, str | None]:
+    """Return (api_key, database_id) from environment, or (None, None) if missing."""
+    api_key = os.environ.get("NOTION_API_KEY", "").strip()
+    database_id = os.environ.get("NOTION_RSS_DATABASE_ID", "").strip()
+    if not api_key or not database_id:
+        return None, None
+    return api_key, database_id
+
+
+def determine_top_signal_type(articles: list[dict[str, Any]]) -> str:
+    """Determine which signal type dominated this digest. Returns one of:
+    Leadership Change, PE Activity, Funding Round, Mixed.
+    """
+    counts = {"leadership_change": 0, "pe_activity": 0, "funding_round": 0}
+    for a in articles:
+        for sig in a.get("signal_types", []):
+            if sig in counts:
+                counts[sig] += 1
+
+    total = sum(counts.values())
+    if total == 0:
+        return "Mixed"
+
+    sorted_counts = sorted(counts.items(), key=lambda x: x[1], reverse=True)
+    top_count = sorted_counts[0][1]
+    second_count = sorted_counts[1][1] if len(sorted_counts) > 1 else 0
+
+    # Mixed if top signal is within 20% of second
+    if top_count > 0 and (top_count - second_count) / top_count < 0.2:
+        return "Mixed"
+
+    label_map = {
+        "leadership_change": "Leadership Change",
+        "pe_activity": "PE Activity",
+        "funding_round": "Funding Round",
+    }
+    return label_map.get(sorted_counts[0][0], "Mixed")
+
+
+def extract_companies(articles: list[dict[str, Any]], max_companies: int = 10) -> str:
+    """Extract notable company names from trigger article titles. Returns
+    comma-separated list, max 10 unique companies."""
+    triggers = [a for a in articles if a.get("is_trigger")]
+    companies: list[str] = []
+    seen: set[str] = set()
+
+    for a in triggers:
+        title = a.get("title", "")
+        # Capture sequences of capitalised words (likely company names)
+        candidates = re.findall(r"\b[A-Z][a-zA-Z0-9&\-]+(?:\s+[A-Z][a-zA-Z0-9&\-]+)*\b", title)
+        for c in candidates:
+            if len(c) < 3 or c.lower() in seen:
+                continue
+            # Skip very common words that match the pattern
+            if c.lower() in {"the", "a", "an", "uk", "london"}:
+                continue
+            companies.append(c)
+            seen.add(c.lower())
+            if len(companies) >= max_companies:
+                return ", ".join(companies)
+
+    return ", ".join(companies)
+
+
+def build_notion_blocks(context: dict[str, Any]) -> list[dict[str, Any]]:
+    """Build Notion content blocks for the digest page body."""
+    blocks: list[dict[str, Any]] = []
+
+    # Summary heading
+    blocks.append({
+        "object": "block",
+        "type": "heading_2",
+        "heading_2": {
+            "rich_text": [{"type": "text", "text": {"content": "Summary"}}]
+        }
+    })
+
+    summary_text = (
+        f"{context['total_articles']} articles fetched. "
+        f"{context['trigger_count']} BD triggers identified. "
+        f"Generated {context['generated_at']}."
+    )
+    blocks.append({
+        "object": "block",
+        "type": "paragraph",
+        "paragraph": {
+            "rich_text": [{"type": "text", "text": {"content": summary_text}}]
+        }
+    })
+
+    blocks.append({"object": "block", "type": "divider", "divider": {}})
+
+    # Triggers section
+    if context.get("triggers"):
+        blocks.append({
+            "object": "block",
+            "type": "heading_2",
+            "heading_2": {
+                "rich_text": [{"type": "text", "text": {"content": "BD Triggers"}}]
+            }
+        })
+        for a in context["triggers"]:
+            blocks.append(_article_block(a))
+        blocks.append({"object": "block", "type": "divider", "divider": {}})
+
+    # PE articles
+    if context.get("pe_articles"):
+        blocks.append({
+            "object": "block",
+            "type": "heading_2",
+            "heading_2": {
+                "rich_text": [{"type": "text", "text": {"content": "PE & Deals"}}]
+            }
+        })
+        for a in context["pe_articles"][:30]:
+            blocks.append(_article_block(a))
+        blocks.append({"object": "block", "type": "divider", "divider": {}})
+
+    # Marketing leadership articles
+    if context.get("marketing_articles"):
+        blocks.append({
+            "object": "block",
+            "type": "heading_2",
+            "heading_2": {
+                "rich_text": [{"type": "text", "text": {"content": "Marketing Leadership"}}]
+            }
+        })
+        for a in context["marketing_articles"][:30]:
+            blocks.append(_article_block(a))
+
+    return blocks
+
+
+def _article_block(article: dict[str, Any]) -> dict[str, Any]:
+    """Build a single bulleted_list_item block for an article."""
+    title = article.get("title", "(no title)")
+    source = article.get("source", "")
+    pub = article.get("published_short", "")
+    link = article.get("link", "")
+    signals = ", ".join(article.get("signal_types", []))
+
+    rich_text = [
+        {"type": "text", "text": {"content": title, "link": {"url": link}}},
+        {"type": "text", "text": {"content": f" | {source}"}},
+    ]
+    if pub:
+        rich_text.append({"type": "text", "text": {"content": f" | {pub}"}})
+    if signals:
+        rich_text.append({"type": "text", "text": {"content": f" | signals: {signals}"}})
+
+    return {
+        "object": "block",
+        "type": "bulleted_list_item",
+        "bulleted_list_item": {"rich_text": rich_text}
+    }
+
+
+def send_to_notion(cfg: dict[str, Any], context: dict[str, Any], articles: list[dict[str, Any]]) -> bool:
+    """Create a new entry in the Daily RSS Digests Notion database.
+    Returns True on success, False on failure (but never raises)."""
+    api_key, database_id = get_notion_credentials()
+    if not api_key or not database_id:
+        print("  Notion credentials not set. Skipping Notion writeback.")
+        return False
+
+    date_str = datetime.now(timezone.utc).strftime("%d/%m/%Y")
+    top_signal = determine_top_signal_type(articles)
+    companies = extract_companies(articles)
+    trigger_count = context.get("trigger_count", 0)
+
+    payload = {
+        "parent": {"database_id": database_id},
+        "properties": {
+            "Date": {
+                "title": [{"type": "text", "text": {"content": date_str}}]
+            },
+            "Article Count": {"number": context.get("total_articles", 0)},
+            "Signal Articles": {"number": trigger_count},
+            "Top Signal Type": {"select": {"name": top_signal}},
+            "Status": {"select": {"name": "New"}},
+            "Notable Companies": {
+                "rich_text": [{"type": "text", "text": {"content": companies}}]
+            }
+        },
+        "children": build_notion_blocks(context)
+    }
+
+    headers = {
+        "Authorization": f"Bearer {api_key}",
+        "Content-Type": "application/json",
+        "Notion-Version": "2022-06-28"
+    }
+
+    try:
+        resp = requests.post(
+            "https://api.notion.com/v1/pages",
+            headers=headers,
+            json=payload,
+            timeout=30
+        )
+        if resp.status_code == 200:
+            page_url = resp.json().get("url", "(URL not in response)")
+            print(f"  Notion page created: {page_url}")
+            return True
+        else:
+            print(f"  ERROR: Notion API returned {resp.status_code}")
+            print(f"  Response: {resp.text[:500]}")
+            return False
+    except Exception as exc:
+        print(f"  ERROR: Notion API call failed: {exc}")
+        return False
 
 # ---------------------------------------------------------------------------
 # CLI commands
 # ---------------------------------------------------------------------------
 
 
-def cmd_run(cfg: dict[str, Any]) -> None:
-    """Full pipeline: fetch, score, digest, email."""
+def cmd_run(cfg: dict[str, Any], output_mode: str = "email") -> None:
+    """Full pipeline: fetch, score, digest, then deliver via email and/or Notion.
+
+    output_mode: 'email' (default), 'notion', or 'both'.
+    """
     print("Fetching feeds...")
     articles = fetch_feeds(cfg)
     print(f"\n  Total articles: {len(articles)}")
@@ -339,12 +557,26 @@ def cmd_run(cfg: dict[str, Any]) -> None:
     subject = build_subject(cfg, len(triggers))
     print(f"  Subject: {subject}")
 
-    print("\nSending email...")
-    success = send_email(cfg, subject, html)
-    if not success:
-        sys.exit(1)
-    print("\nDone.")
+    email_success = True
+    notion_success = True
 
+    if output_mode in ("email", "both"):
+        print("\nSending email...")
+        email_success = send_email(cfg, subject, html)
+
+    if output_mode in ("notion", "both"):
+        print("\nWriting to Notion...")
+        notion_success = send_to_notion(cfg, context, articles)
+
+    # Only fail the run if the requested outputs all failed
+    if output_mode == "email" and not email_success:
+        sys.exit(1)
+    if output_mode == "notion" and not notion_success:
+        sys.exit(1)
+    if output_mode == "both" and not email_success and not notion_success:
+        sys.exit(1)
+
+    print("\nDone.")
 
 def cmd_preview(cfg: dict[str, Any]) -> None:
     """Fetch, score, generate digest, save to local file (no email)."""
@@ -432,6 +664,18 @@ def cmd_test_email(cfg: dict[str, Any]) -> None:
 # ---------------------------------------------------------------------------
 
 
+def parse_output_mode(args: list[str]) -> str:
+    """Parse --output flag from args. Returns 'email', 'notion', or 'both'.
+    Defaults to 'email' if flag not present or invalid."""
+    if "--output" in args:
+        idx = args.index("--output")
+        if idx + 1 < len(args):
+            value = args[idx + 1].lower()
+            if value in ("email", "notion", "both"):
+                return value
+    return "email"
+
+
 def main() -> None:
     """CLI entry point."""
     if len(sys.argv) < 2:
@@ -440,9 +684,10 @@ def main() -> None:
 
     command = sys.argv[1].lower()
     cfg = load_config()
+    output_mode = parse_output_mode(sys.argv)
 
     commands: dict[str, Any] = {
-        "run": lambda: cmd_run(cfg),
+        "run": lambda: cmd_run(cfg, output_mode=output_mode),
         "preview": lambda: cmd_preview(cfg),
         "test-feeds": lambda: cmd_test_feeds(cfg),
         "test-email": lambda: cmd_test_email(cfg),
