@@ -24,4 +24,6 @@ jobs:
       - name: Run digest
         env:
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
-        run: python digest.py run
+          NOTION_API_KEY: ${{ secrets.NOTION_API_KEY }}
+          NOTION_RSS_DATABASE_ID: ${{ secrets.NOTION_RSS_DATABASE_ID }}
+        run: python digest.py run --output both
